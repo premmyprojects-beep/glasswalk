@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Glasswalk</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Glasswalk">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b5cad">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon.png"><link rel="icon" href="icon.png">
+<style>
+:root{color-scheme:light dark;--sign:#0b5cad;--onsign:#fff;--go:#ffd23f;--bg:light-dark(#fff,#0c1621);--ink:light-dark(#10202f,#eaf2fa);--soft:light-dark(#546575,#9db2c6);--line:light-dark(#d5dee7,#26384a);--fill:light-dark(#eaf2fb,#16273a);--link:light-dark(#0b5cad,#7dbbff);--bad:light-dark(#b3261e,#ff9d94)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 ui-rounded,"SF Pro Rounded",system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr) auto;-webkit-tap-highlight-color:transparent}
+header{background:var(--sign);color:var(--onsign);padding:calc(env(safe-area-inset-top) + 14px) 20px 20px;display:grid;gap:10px}
+header .top{display:flex;justify-content:space-between;gap:12px;font-size:15px}
+#sign{display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:center;min-height:128px}
+#arrow{width:104px;height:104px}
+#arrow path{fill:none;stroke:#fff;stroke-width:13;stroke-linecap:round;stroke-linejoin:round}
+h1{margin:0;font-size:clamp(24px,7vw,34px);line-height:1.1;font-weight:700;text-wrap:balance}
+#dist{font-size:20px;margin:4px 0 0}
+#stats{display:flex;gap:22px;font-size:15px;flex-wrap:wrap}#stats b{font-size:19px}
+main{overflow-y:auto;padding:18px 20px 28px;width:100%;max-width:680px;margin:auto;height:100%}
+h2{font-size:20px;margin:26px 0 8px}h2:first-child{margin-top:0}
+p{margin:0 0 10px}.soft{color:var(--soft);font-size:15px}.bad{color:var(--bad)}
+button,input,select{font:inherit;min-height:48px;border-radius:12px}
+button{border:0;background:var(--fill);color:var(--ink);padding:10px 16px;font-weight:600;cursor:pointer}
+button.go{background:var(--go);color:#1c1a10}button.plain{background:none;color:var(--link);padding-inline:8px}
+button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--link);outline-offset:2px}header :focus-visible{outline-color:var(--go)}
+input,select{width:100%;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:10px 14px}
+input[type=checkbox]{width:26px;min-height:26px;height:26px;accent-color:var(--sign);flex:none}
+form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}form .wide{grid-column:1/-1}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+ul{list-style:none;margin:8px 0 0;padding:0}
+li{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:9px 0}
+li>:first-child:not(input){flex:1}li label,li .name{flex:1;overflow-wrap:anywhere}li small{display:block;color:var(--soft);font-size:14px}
+li a{color:var(--link);text-underline-offset:3px}
+label.row{display:flex;gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}label.row span{flex:1}
+nav{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{background:none;border-radius:0;color:var(--soft);font-size:15px;padding:12px 2px}
+nav [aria-current=page]{color:var(--link);box-shadow:inset 0 3px var(--link)}
+#pocket{position:fixed;inset:0;background:#000;color:#8a8a8a;display:grid;place-content:center;text-align:center;gap:20px;z-index:9;padding:24px;touch-action:none;user-select:none;-webkit-user-select:none}
+#pocket button{background:#1d1d1d;color:#ccc;justify-self:center}
+</style></head><body>
+<header>
+  <div class="top"><span id="gps" role="status">GPS off</span><span id="where"></span></div>
+  <div id="sign"><svg id="arrow" viewBox="0 0 100 100" aria-hidden="true"><path id="ap"/></svg><div><h1 id="now">Where to?</h1><p id="dist">Connect your glasses, then tap Start.</p></div></div>
+  <div id="stats"><span><b id="steps">0</b> steps today</span><span><b id="walked">0 m</b> walked</span><span id="eta"></span></div>
+  <button id="start" class="go">Start</button>
+  <div class="pair" id="guiding" hidden><button id="repeat">Repeat</button><button id="stop">End walk</button></div>
+</header>
+<main>
+  <section id="walk">
+    <form id="find"><input id="q" type="search" enterkeyhint="search" placeholder="Place, address or shop" aria-label="Where to?"><button class="go">Find</button></form>
+    <p id="note" class="soft" role="status" style="margin-top:10px"></p>
+    <ul id="results"></ul>
+    <div class="pair"><button id="whereami">Where am I?</button><button id="pocketOn">Pocket mode</button></div>
+    <h2>Take me back</h2>
+    <form id="save"><input id="spot" placeholder="My car, hotel, gate" aria-label="Name for this spot"><button>Save this spot</button></form>
+    <ul id="spots"></ul>
+    <h2>Offline map</h2>
+    <p id="mapinfo" class="soft"></p><button id="getmap">Save the map around me</button>
+  </section>
+  <section id="remind" hidden>
+    <h2>Groceries</h2><p class="soft">Read aloud when you pass a grocery shop.</p>
+    <form id="gform"><input id="gitem" placeholder="Milk" aria-label="Grocery item"><button>Add</button></form><ul id="glist"></ul>
+    <h2>At a place</h2>
+    <form id="rform"><input class="wide" id="rtext" placeholder="Pick up the parcel" aria-label="Reminder"><select id="rwhere" aria-label="Where"></select><button>Add</button></form><ul id="rlist"></ul>
+    <p class="soft" style="margin-top:12px">Reminders work while Glasswalk is open and started. Pocket mode counts as open.</p>
+  </section>
+  <section id="brief" hidden>
+    <button id="read" class="go" style="width:100%">Read my briefing</button>
+    <div id="briefing" style="margin-top:20px"></div>
+  </section>
+  <section id="more" hidden>
+    <h2>Speaking</h2>
+    <label class="row"><span>Describe landmarks as I pass<small class="soft"><br>From Wikipedia</small></span><input type="checkbox" id="guide"></label>
+    <label class="row"><span>Tell me my steps every 1,000</span><input type="checkbox" id="stepsay"></label>
+    <label class="row"><span>Use miles and feet</span><input type="checkbox" id="imperial"></label>
+    <label class="row"><span>Voice</span><select id="voice" style="width:55%"></select></label>
+    <p style="margin-top:12px"><button id="test">Test the voice</button></p>
+    <h2>Good to know</h2>
+    <p>Keep Glasswalk on screen while you walk. iPhone pauses it when you lock the phone or switch apps. Pocket mode keeps it running with a black screen.</p>
+    <p>Steps are estimated from the phone's movement and may differ from the Health app.</p>
+    <p>Your spots, lists and maps stay on this phone. Searches and map areas are sent to OpenStreetMap services, your area to Wikipedia and your rough position to Open-Meteo for weather.</p>
+    <p class="soft">Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Landmarks from Wikipedia. Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. News from Google News and Google Trends.</p>
+  </section>
+</main>
+<nav aria-label="Sections"><button data-tab="walk" aria-current="page">Walk</button><button data-tab="remind">Reminders</button><button data-tab="brief">Briefing</button><button data-tab="more">Settings</button></nav>
+<div id="pocket" hidden><p>Glasswalk is still guiding you.<br>Keep the phone unlocked.</p><button id="pocketOff">Hold to wake</button></div>
+<script type="module" src="app.js"></script>
+</body></html>
