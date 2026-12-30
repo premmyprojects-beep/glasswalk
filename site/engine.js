@@ -34,6 +34,10 @@ const KINDS = ['amenity', 'shop', 'tourism', 'leisure', 'office', 'railway', 'pu
 /** How much longer than its real length a way feels on foot; null when walkers may not use it. */
 function walkFactor(t) {
   if (!t.highway || t.area === 'yes' || ['no', 'private', 'use_sidepath'].includes(t.foot)) return null;
+  // Where the sidewalk is mapped on its own, walk on that and not down the middle of the road.
+  const apart = [t.sidewalk, t['sidewalk:both'], t['sidewalk:left'], t['sidewalk:right']].includes('separate');
+  if (apart) return 1.6;
+  if (t.footway === 'crossing') return 1.3;
   if (['yes', 'designated', 'permissive'].includes(t.foot)) return 1;
   if (['no', 'private'].includes(t.access)) return null;
   const f = { footway: 1, pedestrian: 1, path: 1, living_street: 1, residential: 1, unclassified: 1, service: 1, track: 1, steps: 1, tertiary: 1.05, secondary: 1.15, primary: 1.3 };
@@ -44,6 +48,29 @@ function walkFactor(t) {
 export function overpassQuery({ s, w, n, e }) {
   const box = [s, w, n, e].map(x => x.toFixed(5)).join(',');
   return `[out:json][timeout:60][bbox:${box}];way[highway][highway!~"^(motorway|trunk|construction|proposed|raceway)"]->.w;.w out body;node(w.w);out skel qt;(${KINDS.map(k => `nwr[name][${k}];`).join('')});out tags center qt;`;
+}
+
+/** Finds the street a nameless sidewalk or crossing runs along: the nearest named one pointing the same way. */
+function streetNamer(ways, at) {
+  const cells = new Map(), size = 0.0005, key = p => `${Math.floor(p.lat / size)},${Math.floor(p.lon / size)}`;
+  for (const w of ways) {
+    if (!w.tags.name || ['footway', 'path', 'steps', 'cycleway'].includes(w.tags.highway)) continue;
+    for (let i = 1; i < w.nodes.length; i++) {
+      const a = at.get(w.nodes[i - 1]), b = at.get(w.nodes[i]);
+      if (!a || !b) continue;
+      const seg = { a, b, name: w.tags.name, dir: bearing(a, b) }, n = Math.ceil(dist(a, b) / 30) || 1;
+      for (let j = 0; j <= n; j++) { const k = key(between(a, b, j / n)); if (!cells.has(k)) cells.set(k, new Set()); cells.get(k).add(seg); }
+    }
+  }
+  return (a, b) => {
+    const mid = between(a, b, 0.5), dir = bearing(a, b);
+    let best = '', near = 25;
+    for (const y of [-size, 0, size]) for (const x of [-size, 0, size]) for (const g of cells.get(key({ lat: mid.lat + y, lon: mid.lon + x })) || []) {
+      const bend = Math.abs(turn(g.dir, dir)), d = Math.min(bend, 180 - bend) <= 25 ? project(mid, g.a, g.b).d : Infinity;
+      if (d < near) { near = d; best = g.name; }
+    }
+    return best;
+  };
 }
 
 export function boxAround(points, padM) {
@@ -77,9 +104,13 @@ export class StreetMap {
     }
     const index = new Map(), all = [], links = [];
     const id = r => { if (!index.has(r)) { index.set(r, all.length); all.push(at.get(r)); } return index.get(r); };
+    const streetFor = streetNamer(ways, at);
     for (const w of ways) {
-      const f = walkFactor(w.tags);
-      if (f) w.nodes.forEach((r, i) => { const q = w.nodes[i - 1]; if (i && q !== r && at.has(q) && at.has(r)) links.push([id(q), id(r), w.tags.name || '', f]); });
+      const f = walkFactor(w.tags), roadside = !w.tags.name && w.tags.footway;
+      if (f) w.nodes.forEach((r, i) => {
+        const q = w.nodes[i - 1];
+        if (i && q !== r && at.has(q) && at.has(r)) links.push([id(q), id(r), w.tags.name || (roadside ? streetFor(at.get(q), at.get(r)) : ''), f]);
+      });
     }
     // Keep only the largest connected part, so no route starts or ends on a scrap that leads nowhere.
     const root = all.map((_, i) => i);
@@ -207,21 +238,39 @@ class Route {
     Object.assign(this, { points, names, dest, along: [0], turns: [] });
     for (let i = 1; i < points.length; i++) this.along.push(this.along[i - 1] + dist(points[i - 1], points[i]));
     this.length = this.along.at(-1);
-    const { along, turns } = this;
+    const { along } = this, found = [];
     for (let i = 1; i < points.length - 1; i++) {
       if (!junction[i]) continue; // at a plain bend there is only one way to go
       // Look a little either side, so tiny kinks in the map are not read as turns.
-      const before = Math.max(along[i] - 12, turns.at(-1)?.along ?? 0);
+      const before = Math.max(along[i] - 12, found.at(-1)?.along ?? 0);
       let next = i + 1;
       while (next < points.length - 1 && !junction[next]) next++;
       const after = Math.min(along[i] + 12, along[next]);
       if (along[i] - before < 1 || after - along[i] < 1) continue;
-      const t = turn(bearing(this.at(before), points[i]), bearing(points[i], this.at(after)));
-      const side = t > 0 ? 'right' : 'left', size = Math.abs(t);
-      const say = size >= 125 ? `make a sharp ${side}` : size >= 50 ? `turn ${side}` : size >= 28 ? `bear ${side}`
-        : names[i] && names[i - 1] && names[i] !== names[i - 1] ? 'continue straight' : null;
-      if (say) turns.push({ along: along[i], say, onto: names[i], stay: names[i] === names[i - 1], angle: size < 28 ? 0 : t });
+      const angle = turn(bearing(this.at(before), points[i]), bearing(points[i], this.at(after)));
+      const renamed = names[i] && names[i - 1] && names[i] !== names[i - 1];
+      if (Math.abs(angle) >= 28 || renamed) found.push({ along: along[i], angle, from: names[i - 1], onto: names[i] });
     }
+    // Crossings and sidewalk corners make several small turns out of what a person would call one, or none.
+    for (let i = 0; i < found.length;) {
+      let j = i;
+      while (found[j + 1] && found[j + 1].along - found[j].along <= 30 && found[j + 1].along - found[i].along <= 45) j++;
+      const one = j > i && this.#asOne(found[i], found[j]);
+      if (one) { if (one.say) this.turns.push(one); } else for (const t of found.slice(i, j + 1)) this.turns.push(name(t));
+      i = j + 1;
+    }
+  }
+  /** Joins turns that come right after each other. Null when they must be said one by one. */
+  #asOne(a, b) {
+    const pa = this.at(a.along), pb = this.at(b.along), start = Math.max(0, a.along - 20), end = Math.min(this.length, b.along + 20);
+    if (a.along - start < 3 || end - b.along < 3) return null;
+    const dir = bearing(this.at(start), pa), angle = turn(dir, bearing(pb, this.at(end)));
+    const t = { along: a.along, angle, from: a.from, onto: b.onto };
+    if (Math.abs(angle) >= 28) return b.onto || b.along - a.along <= 20 ? name(t) : null;
+    // Still heading the same way: nothing to say, unless it means moving well over to one side.
+    const aside = Math.abs(Math.sin(rad(turn(dir, bearing(pa, pb))))) * dist(pa, pb);
+    if (aside > 15) return null;
+    return b.onto && a.from && b.onto !== a.from ? name(t) : { say: null };
   }
   at(d) {
     const { along, points } = this;
@@ -231,6 +280,13 @@ class Route {
     return between(points[i], points[i + 1], seg ? Math.min(1, Math.max(0, (d - along[i]) / seg)) : 0);
   }
   heading(d) { const f = Math.max(0, Math.min(d, this.length - 1)); return bearing(this.at(f), this.at(Math.min(f + 15, this.length))); }
+}
+
+/** Puts a turn into words. */
+function name(t) {
+  const size = Math.abs(t.angle), side = t.angle > 0 ? 'right' : 'left';
+  const say = size >= 125 ? `make a sharp ${side}` : size >= 50 ? `turn ${side}` : size >= 28 ? `bear ${side}` : 'continue straight';
+  return { along: t.along, say, onto: t.onto, stay: t.onto === t.from, angle: size < 28 ? 0 : t.angle };
 }
 
 const phrase = t => t.say + (t.onto ? ` ${t.stay ? 'to stay on' : 'onto'} ${t.onto}` : '');

@@ -100,3 +100,22 @@ test('steps: walking counts, sitting and one bump do not', () => {
   assert.equal(run(60, t => 9.8 + 0.2 * Math.sin(9 * t)), 0);
   assert.equal(run(60, t => t > 5 && t < 5.2 ? 18 : 9.8), 0);
 });
+
+test('sidewalks take the name of their street, and a crossing is not a turn', () => {
+  // King Street runs east with Bay Street across it at 100 m. Its sidewalk is 10 m south, with small kinks at the crossing.
+  const foot = (id, nodes, footway) => ({ type: 'way', id, nodes, tags: { highway: 'footway', footway } });
+  const m = StreetMap.fromOverpass({ elements: [
+    { ...way(1, [1, 2, 3], 'secondary', 'King Street'), tags: { highway: 'secondary', name: 'King Street', sidewalk: 'separate' } },
+    { ...way(2, [4, 2, 5], 'secondary', 'Bay Street'), tags: { highway: 'secondary', name: 'Bay Street', sidewalk: 'separate' } },
+    node(1, 0, 0), node(2, 100, 0), node(3, 300, 0), node(4, 100, -200), node(5, 100, 100),
+    foot(10, [20, 21, 22], 'sidewalk'), foot(11, [22, 23], 'crossing'), foot(12, [23, 24, 25], 'sidewalk'), foot(13, [22, 26], 'sidewalk'), foot(14, [23, 27], 'sidewalk'), foot(15, [21, 28], 'sidewalk'), foot(16, [24, 29], 'sidewalk'),
+    node(20, 0, -10), node(21, 86, -10), node(22, 90, -16), node(23, 110, -16), node(24, 114, -10), node(25, 300, -10), node(26, 90, -200), node(27, 110, -200), node(28, 86, 0.5), node(29, 114, 0.5),
+  ] });
+  const start = (e, n, to) => { const nav = new Navigator(m); return [nav, nav.start({ ...at(e, n), accuracy: 5, time: 0 }, { name: 'Shop', ...to })]; };
+  const [nav, open] = start(5, -10, at(290, -10));
+  assert.match(open, /on King Street for 300 meters/);
+  assert.deepEqual(nav.route.turns, []);
+  const [south] = start(5, -10, at(110, -150));
+  assert.equal(south.route.turns.length, 1, JSON.stringify(south.route.turns));
+  assert.equal(south.route.turns[0].say + ' ' + south.route.turns[0].onto, 'turn right Bay Street');
+});
